@@ -2359,26 +2359,36 @@
                 // 1) 角度轮转：按批次序号 + 该生已有课评数确定性轮转「侧重维度」，
                 //    让同班不同学生、同一学生不同节课的落笔角度自然错开。
                 const ANGLES = ['课堂专注与听讲状态', '主动思考与提问', '动手实践与操作', '与老师同学的互动', '学习习惯与条理', '遇到困难时的应对'];
+                // 本节课只选了一位学生时，课堂上根本没有"同学"可互动，
+                // 把含"同学"的角度从池子里剔除，避免模型按侧重维度编造出"跟同学互动"。
+                const soloMode = studentList.length === 1;
+                const anglePool = soloMode ? ANGLES.filter(a => !a.includes('同学')) : ANGLES;
                 const existingReviewCount = (typeof records !== 'undefined' ? records : [])
                     .filter(r => Number(r.studentId) === Number(student.id) && r.reviewText && !r.reviewText.includes('生成失败')).length;
-                const focusAngle = ANGLES[(batchIndex * 3 + existingReviewCount + (Number(student.id) || 0)) % ANGLES.length];
+                const focusAngle = anglePool.length
+                    ? anglePool[(batchIndex * 3 + existingReviewCount + (Number(student.id) || 0)) % anglePool.length]
+                    : '';
                 // 2) 该生往期课评（最近3条），仅用于跨课次降重，严禁参考同班同学内容
                 const historyReviews = (typeof records !== 'undefined' ? records : [])
                     .filter(r => Number(r.studentId) === Number(student.id) && r.reviewText && !r.reviewText.includes('生成失败'))
                     .slice(-3)
                     .map(r => `（${(r.recorddate || '').slice(0, 10)}）${r.reviewText.slice(0, 80)}`).join('\n');
+                // 单人上课场景说明：明确告知课堂上只有这一个孩子，杜绝"同学/同桌"类表述
+                const soloNote = soloMode
+                    ? `\n【本节课特殊情况】本节课只有${student.name}一位同学上课，课堂上不存在其他同学、同桌。评语中严禁出现"同学""同桌""小伙伴"等任何指向他人的表述；如提到互动，只能写与老师的互动。上方"全班本节课的整体状态"若是其他课堂的情况，本课不得引用其中任何内容。`
+                    : '';
                 const prompt = `请为"${student.name}"同学撰写一段课后评语。这段话会单独发给${student.name}的家长，请像一位细致、真诚的老师在微信里跟家长聊孩子这堂课的表现：自然、具体、有温度。
 
 基本信息：
 - 课堂内容（仅作场景背景，不是评价对象）：${classContent}
 - 老师记录的${student.name}本节课表现：${perfText}
-- 全班本节课的整体状态（仅供你理解课堂背景，严禁写进评语正文）：${student.generalPerf || '（未填写）'}
+- 全班本节课的整体状态（仅供你理解课堂背景，严禁写进评语正文）：${student.generalPerf || '（未填写）'}${soloNote}
 
 撰写要求：
 1. 【字数 · 硬指标】正文的汉字数必须落在 ${targetWords - tolerance}~${targetWords + tolerance} 字之间（只数汉字，标点与表情不计）。这是硬性要求，写完后请自行核对一遍再输出。
 2. 【单独发给家长】只写${student.name}一个人的情况。严禁出现"全班""其他同学""大部分同学""相比之下"等涉及班级或他人的表述——家长只会看到自己孩子这一段。
 3. 【开头与称呼】第一句直接以"${student.name}"起句，例如"${student.name}这堂课…""${student.name}今天…"，不要加"家长您好"之类的寒暄。全文只用姓名，严禁出现"您家${student.name}""该生"这类称呼，也不要用"她/他"造成指代不清。
-4. 【写表现，不写成果】评价对象是孩子这堂课的表现与状态——专注度、投入程度、思考与提问、遇到卡点时的应对、与老师同学的互动、学习习惯等。严禁"完成了XX""做出了XX""任务全部做完"这类成果式表述；课堂内容仅作为场景自然带过。
+4. 【写表现，不写成果】评价对象是孩子这堂课的表现与状态——专注度、投入程度、思考与提问、遇到卡点时的应对、${soloMode ? '与老师的互动' : '与老师同学的互动'}、学习习惯等。严禁"完成了XX""做出了XX""任务全部做完"这类成果式表述；课堂内容仅作为场景自然带过。
 5. 【严禁编造 · 最重要】评语中的具体表现、事例、动作、对话，只能来自上方"老师记录的表现"中老师已经写明的内容，一字一句都不得自行想象、推测或补充。尤其不得写"比上次进步了""比之前好"这类历史对比——你没有往期数据。
 6. 【结构：先总后分】${hasPerf ? `先用一两句话给出${student.name}这堂课的整体评价（整体状态、投入程度、学习态度等），再用一两句话落到具体表现上；整体在前，具体在后，不要通篇笼统。` : `整段围绕${student.name}这堂课的整体状态来写（投入程度、学习态度、互动参与等），语句连贯平实即可，切勿为凑字数虚构细节。`}
 7. ${hasPerf ? '具体部分请紧扣上方"老师记录的表现"展开，落到真实细节上。' : '注意：上方"老师记录的表现"为"未填写"，因此整段只写最表层的整体状态，严禁编造任何具体表现。'}
@@ -2408,6 +2418,14 @@ ${historyReviews ? `13. 以下是${student.name}的往期课评，仅供你避�
                         const choice = data.choices?.[0];
                         let review = choice?.message?.content?.trim() || '生成失败';
                         review = review.replace(/[你她他]/g, student.name);
+                        // 单人课兜底：万一模型仍写出指向他人的词，替换为等价的无他人表述（语义不变、不删句）
+                        if (soloMode) {
+                            review = review
+                                .replace(/([和跟与同])同学们?/g, '$1老师')
+                                .replace(/同学们/g, '课堂上')
+                                .replace(/同桌/g, '自己')
+                                .replace(/其他同学/g, '课堂上');
+                        }
                         const charCount = countChineseChars(review);
                         // finish_reason 为 length 说明被 token 上限截断，内容残缺，不能采用
                         const truncated = choice?.finish_reason === 'length';
