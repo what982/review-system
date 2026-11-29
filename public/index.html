@@ -1823,7 +1823,7 @@
             _cacheTs.classes = Date.now();
             refreshClassMap();
             refreshClassSelects();
-            renderClassList();
+            renderAllByTab(); // 改名后立即刷新当前页的学生/记录等列表（班级名按 classMap 现查）
             showToast(id ? '班级已更新' : '班级已添加');
         }
         async function deleteClassById(classId) {
@@ -2128,7 +2128,9 @@
             ['stuClassSelect', 'filterClassSelect', 'classFilterSelectGen', 'monthlyClassFilter', 'recordClassFilter'].forEach(id => {
                 const sel = document.getElementById(id);
                 if (sel) {
+                    const prev = sel.value; // 记住当前选中（按班级 id），避免重建后筛选被清空
                     sel.innerHTML = '<option value="">全部班级</option>' + classes.map(c => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('');
+                    if (prev && classes.some(c => String(c.id) === String(prev))) sel.value = prev;
                 }
             });
         }
