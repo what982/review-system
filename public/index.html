@@ -1581,8 +1581,8 @@
             return Object.fromEntries(classes.map(c => [c.id, c.name]));
         }
         let classMap = new Map();
-        function refreshClassMap() { classMap = new Map(classes.map(c => [c.id, c.name])); }
-        function getClassNameById(classId) { return classMap.get(classId) || '未知班级'; }
+        function refreshClassMap() { classMap = new Map(classes.map(c => [Number(c.id), c.name])); }
+        function getClassNameById(classId) { return classMap.get(Number(classId)) || '未知班级'; }
 
         // 记录 ID → record 快速查找（内存缓存）
         let recordMap = new Map();
@@ -1824,11 +1824,20 @@
 
         async function addOrUpdateClass(id, name) {
             if (id) {
-                const idx = classes.findIndex(c => c.id === id);
-                if (idx !== -1) classes[idx].name = name;
-                else classes.push({ id, name });
-                await idbPut('classes', { id, name });
-                await idbPutPending('update', 'classes', { id, name });
+                // 按数值匹配同 id 的所有项（历史数据可能有 string/number 重复的同一班级）
+                const matches = classes.filter(c => Number(c.id) === Number(id));
+                if (matches.length) {
+                    // 改名：逐项就地更新 name，保留各自原 id（含类型），避免误判为新增或残留旧名
+                    for (const cls of matches) {
+                        cls.name = name;
+                        await idbPut('classes', { id: cls.id, name });
+                        await idbPutPending('update', 'classes', { id: cls.id, name });
+                    }
+                } else {
+                    classes.push({ id, name });
+                    await idbPut('classes', { id, name });
+                    await idbPutPending('insert', 'classes', { id, name });
+                }
             } else {
                 const newClass = { id: genId(), name };
                 classes.push(newClass);
@@ -1842,14 +1851,15 @@
             showToast(id ? '班级已更新' : '班级已添加');
         }
         async function deleteClassById(classId) {
-            const relatedStudents = students.filter(s => s.classId === classId);
-            const relatedStudentIds = new Set(relatedStudents.map(s => s.id));
+            // id 可能为 string（历史迁移/备份导入）或 number，统一按数值比较
+            const relatedStudents = students.filter(s => Number(s.classId) === Number(classId));
+            const relatedStudentIds = new Set(relatedStudents.map(s => Number(s.id)));
             // 立即保存关联记录，再过滤（不能先过滤后找记录）
-            const recordsToDelete = records.filter(r => relatedStudentIds.has(r.studentId));
+            const recordsToDelete = records.filter(r => relatedStudentIds.has(Number(r.studentId)));
             // 立即从内存移除
-            classes = classes.filter(c => c.id !== classId);
-            students = students.filter(s => s.classId !== classId);
-            records = records.filter(r => !relatedStudentIds.has(r.studentId));
+            classes = classes.filter(c => Number(c.id) !== Number(classId));
+            students = students.filter(s => Number(s.classId) !== Number(classId));
+            records = records.filter(r => !relatedStudentIds.has(Number(r.studentId)));
             _cacheTs.classes = _cacheTs.students = _cacheTs.records = Date.now();
             // 写入 IndexedDB 删除标记
             await idbDelete('classes', classId);
@@ -2140,12 +2150,22 @@
             });
         }
         function refreshClassSelects() {
+            // 按 id 数值去重（历史数据可能出现 string/number 同 id 的重复班级），避免下拉出现重复项
+            const seen = new Set();
+            const classOpts = [];
+            classes.forEach(c => {
+                const cid = Number(c.id);
+                if (seen.has(cid)) return;
+                seen.add(cid);
+                classOpts.push({ id: cid, name: c.name });
+            });
             ['stuClassSelect', 'editStuClass', 'filterClassSelect', 'classFilterSelectGen', 'monthlyClassFilter', 'recordClassFilter'].forEach(id => {
                 const sel = document.getElementById(id);
                 if (sel) {
                     const prev = sel.value; // 记住当前选中（按班级 id），避免重建后筛选被清空
-                    sel.innerHTML = '<option value="">全部班级</option>' + classes.map(c => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('');
-                    if (prev && classes.some(c => String(c.id) === String(prev))) sel.value = prev;
+                    sel.innerHTML = '<option value="">全部班级</option>' + classOpts.map(c => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('');
+                    // 选中值按数值恢复（兼容 string/number 混用）
+                    if (prev && classOpts.some(c => c.id === Number(prev))) sel.value = String(Number(prev));
                 }
             });
         }
