@@ -1180,6 +1180,21 @@
     </div>
 </div>
 
+<div id="studentEditModal" class="modal-overlay">
+    <div class="modal">
+        <div class="modal-header"><h3>✏️ 编辑学生</h3></div>
+        <div class="modal-body">
+            <div class="form-group"><label>学号（不可修改）</label><input type="text" id="editStuId" readonly style="background:var(--bg);color:var(--text-muted);"></div>
+            <div class="form-group"><label>姓名</label><input type="text" id="editStuName" placeholder="学生姓名"></div>
+            <div class="form-group"><label>班级</label><select id="editStuClass"></select></div>
+        </div>
+        <div class="modal-footer">
+            <button id="closeStudentEditBtn" class="btn-secondary">取消</button>
+            <button id="confirmStudentEditBtn" class="btn-primary" style="width:auto;">保存修改</button>
+        </div>
+    </div>
+</div>
+
 <div id="toastMsg" class="toast"></div>
 
 <script>
@@ -2125,7 +2140,7 @@
             });
         }
         function refreshClassSelects() {
-            ['stuClassSelect', 'filterClassSelect', 'classFilterSelectGen', 'monthlyClassFilter', 'recordClassFilter'].forEach(id => {
+            ['stuClassSelect', 'editStuClass', 'filterClassSelect', 'classFilterSelectGen', 'monthlyClassFilter', 'recordClassFilter'].forEach(id => {
                 const sel = document.getElementById(id);
                 if (sel) {
                     const prev = sel.value; // 记住当前选中（按班级 id），避免重建后筛选被清空
@@ -2154,13 +2169,31 @@
         }
         function editStudentById(id) {
             const stu = studentMap.get(id);
-            if (stu) {
-                document.getElementById('stuName').value = stu.name;
-                document.getElementById('stuClassSelect').value = stu.classId;
-                const addBtn = document.getElementById('addStudentBtn');
-                addBtn.innerText = '✏️ 更新学生';
-                addBtn.dataset.editId = id;
-            }
+            if (!stu) return;
+            const modal = document.getElementById('studentEditModal');
+            if (!modal) return;
+            refreshClassSelects(); // 确保弹窗内班级下拉的 option 是最新的
+            document.getElementById('editStuId').value = stu.stuId || '';
+            document.getElementById('editStuName').value = stu.name || '';
+            const classSel = document.getElementById('editStuClass');
+            if (classSel) classSel.value = stu.classId;
+            modal.dataset.editId = id;
+            modal.classList.add('show');
+        }
+        async function confirmStudentEdit() {
+            const modal = document.getElementById('studentEditModal');
+            if (!modal || !modal.dataset.editId) return;
+            const id = parseInt(modal.dataset.editId);
+            const name = document.getElementById('editStuName').value.trim();
+            const classId = parseInt(document.getElementById('editStuClass').value);
+            if (!name) { showToast('请填写姓名', true); return; }
+            if (!classId) { showToast('请选择班级', true); return; }
+            const oldStu = studentMap.get(id);
+            if (!oldStu) { modal.classList.remove('show'); return; }
+            await addOrUpdateStudent({ id, stuId: oldStu.stuId, name, classId });
+            modal.classList.remove('show');
+            delete modal.dataset.editId;
+            showToast('保存成功');
         }
         async function handleAddOrUpdateStudent() {
             const name = document.getElementById('stuName').value.trim();
@@ -3557,6 +3590,12 @@ ${historyReviews ? `13. 以下是${student.name}的往期课评，仅供你避�
 
             // 学生管理
             document.getElementById('addStudentBtn').addEventListener('click', handleAddOrUpdateStudent);
+            document.getElementById('closeStudentEditBtn').addEventListener('click', () => {
+                const modal = document.getElementById('studentEditModal');
+                modal.classList.remove('show');
+                delete modal.dataset.editId;
+            });
+            document.getElementById('confirmStudentEditBtn').addEventListener('click', confirmStudentEdit);
             document.getElementById('clearStudentForm').addEventListener('click', () => {
                 document.getElementById('stuName').value = '';
                 const addBtn = document.getElementById('addStudentBtn');
