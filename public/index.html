@@ -2149,30 +2149,51 @@
                 }
             });
         }
-        function refreshClassSelects() {
-            // 按 id 数值去重（历史数据可能出现 string/number 同 id 的重复班级），避免下拉出现重复项
-            const seen = new Set();
-            const classOpts = [];
+        // 按班级名去重生成下拉选项（历史数据可能有同名不同 id 的重复班级，导致下拉出现多个同名项）
+        function buildClassOptions() {
+            const byName = new Map();
             classes.forEach(c => {
-                const cid = Number(c.id);
-                if (seen.has(cid)) return;
-                seen.add(cid);
-                classOpts.push({ id: cid, name: c.name });
+                const name = String(c.name || '').trim();
+                if (!name) return;
+                if (!byName.has(name)) byName.set(name, Number(c.id));
             });
+            return Array.from(byName, ([name, id]) => ({ id, name }));
+        }
+        // 筛选用的班级 id 集合：选中某班级后，把"同名班级"的所有 id 都算进来。
+        // 这样挂在新旧 id 上的记录都能筛出来。返回 null 表示"全部班级"（不过滤）。
+        function getClassIdFilterSet(selectId) {
+            const sel = document.getElementById(selectId);
+            if (!sel || !sel.value) return null;
+            const selectedId = Number(sel.value);
+            const cls = classes.find(c => Number(c.id) === selectedId);
+            if (!cls) return new Set([selectedId]); // 兜底：至少用选中 id 本身
+            const name = String(cls.name || '').trim();
+            return new Set(classes.filter(c => String(c.name || '').trim() === name).map(c => Number(c.id)));
+        }
+        function refreshClassSelects() {
+            const classOpts = buildClassOptions();
             ['stuClassSelect', 'editStuClass', 'filterClassSelect', 'classFilterSelectGen', 'monthlyClassFilter', 'recordClassFilter'].forEach(id => {
                 const sel = document.getElementById(id);
                 if (sel) {
-                    const prev = sel.value; // 记住当前选中（按班级 id），避免重建后筛选被清空
+                    const prev = sel.value; // 记住当前选中，避免重建后筛选被清空
+                    // 按名字找回选中项（兼容此前选中的 id 被去重合并的情况）
+                    let prevName = '';
+                    if (prev) {
+                        const pc = classes.find(c => Number(c.id) === Number(prev));
+                        if (pc) prevName = String(pc.name || '').trim();
+                    }
                     sel.innerHTML = '<option value="">全部班级</option>' + classOpts.map(c => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('');
-                    // 选中值按数值恢复（兼容 string/number 混用）
-                    if (prev && classOpts.some(c => c.id === Number(prev))) sel.value = String(Number(prev));
+                    if (prevName) {
+                        const target = classOpts.find(c => c.name === prevName);
+                        if (target) sel.value = String(target.id);
+                    }
                 }
             });
         }
         async function refreshStudentTable() {
-            const classId = document.getElementById('filterClassSelect').value;
+            const classIdSet = getClassIdFilterSet('filterClassSelect');
             const nameSearch = document.getElementById('searchNameInput').value.trim().toLowerCase();
-            let filtered = students.filter(s => (!classId || s.classId == classId) && (!nameSearch || s.name.toLowerCase().includes(nameSearch)));
+            let filtered = students.filter(s => (!classIdSet || classIdSet.has(Number(s.classId))) && (!nameSearch || s.name.toLowerCase().includes(nameSearch)));
             const tbody = document.getElementById('studentTbody');
             if (!tbody) return;
             tbody.innerHTML = '';
@@ -2242,11 +2263,10 @@
 
         // 生成课评页：按当前筛选条件取得学生列表
         function getGenFilteredStudents() {
-            const cf = document.getElementById('classFilterSelectGen');
+            const classIdSet = getClassIdFilterSet('classFilterSelectGen');
             const nf = document.getElementById('nameFilterSelectGen');
-            const classFilter = cf ? cf.value : '';
             const nameFilter = nf ? nf.value.trim().toLowerCase() : '';
-            return (students || []).filter(s => (!classFilter || s.classId == classFilter) && (!nameFilter || s.name.toLowerCase().includes(nameFilter)));
+            return (students || []).filter(s => (!classIdSet || classIdSet.has(Number(s.classId))) && (!nameFilter || s.name.toLowerCase().includes(nameFilter)));
         }
         // 生成课评页：已选人数角标
         function updateGenSelectedCount() {
@@ -2584,13 +2604,13 @@ ${historyReviews ? `13. 以下是${student.name}的往期课评，仅供你避�
             // 保护：用户正在输入时不重建列表，避免后台自动同步打断编辑/丢失焦点。
             // 内存中的 records 已是最新（同步时已拉取），待用户停手后由 focusout 补刷。
             if (isUserTyping()) { _pendingRecordRefresh = true; return; }
-            const classFilterVal = document.getElementById('recordClassFilter').value;
+            const classIdSet = getClassIdFilterSet('recordClassFilter');
             const nameFilterVal = document.getElementById('recordNameSearch').value.trim().toLowerCase();
             const topicFilterVal = document.getElementById('recordTopicSearch').value.trim().toLowerCase();
             const dateFrom = document.getElementById('recordDateFrom').value;
             const dateTo = document.getElementById('recordDateTo').value;
             let filtered = records.filter(r => {
-                if (classFilterVal && r.classId != classFilterVal) return false;
+                if (classIdSet && !classIdSet.has(Number(r.classId))) return false;
                 if (nameFilterVal && !r.studentName.toLowerCase().includes(nameFilterVal)) return false;
                 if (topicFilterVal) {
                     const t = (r.classTopic || parseClassContent(r.classContent).classTopic || '').toLowerCase();
@@ -2678,13 +2698,13 @@ ${historyReviews ? `13. 以下是${student.name}的往期课评，仅供你避�
             refreshRecordList();
         }
         async function batchDeleteFiltered() {
-            const classFilterVal = document.getElementById('recordClassFilter').value;
+            const classIdSet = getClassIdFilterSet('recordClassFilter');
             const nameFilterVal = document.getElementById('recordNameSearch').value.trim().toLowerCase();
             const topicFilterVal = document.getElementById('recordTopicSearch').value.trim().toLowerCase();
             const dateFrom = document.getElementById('recordDateFrom').value;
             const dateTo = document.getElementById('recordDateTo').value;
             let filtered = records.filter(r => {
-                if (classFilterVal && r.classId != classFilterVal) return false;
+                if (classIdSet && !classIdSet.has(Number(r.classId))) return false;
                 if (nameFilterVal && !r.studentName.toLowerCase().includes(nameFilterVal)) return false;
                 if (topicFilterVal) {
                     const t = (r.classTopic || parseClassContent(r.classContent).classTopic || '').toLowerCase();
@@ -2734,9 +2754,9 @@ ${historyReviews ? `13. 以下是${student.name}的往期课评，仅供你避�
         }
 
         async function refreshMonthlyStudentSelect() {
-            const classFilter = document.getElementById('monthlyClassFilter').value;
+            const classIdSet = getClassIdFilterSet('monthlyClassFilter');
             const nameSearch = document.getElementById('monthlyNameSearch').value.trim().toLowerCase();
-            let filtered = students.filter(s => (!classFilter || s.classId == classFilter) && (!nameSearch || s.name.toLowerCase().includes(nameSearch)));
+            let filtered = students.filter(s => (!classIdSet || classIdSet.has(Number(s.classId))) && (!nameSearch || s.name.toLowerCase().includes(nameSearch)));
             const sel = document.getElementById('studentSelect');
             if (sel) {
                 if (!filtered.length) { sel.innerHTML = '<option value="">暂无学生</option>'; }
@@ -2806,9 +2826,9 @@ ${historyReviews ? `13. 以下是${student.name}的往期课评，仅供你避�
         function renderBatchStudentList() {
             const container = document.getElementById('batchStudentListContainer');
             if (!container) return;
-            const classFilter = document.getElementById('monthlyClassFilter')?.value || '';
+            const classIdSet = getClassIdFilterSet('monthlyClassFilter');
             const nameSearch = document.getElementById('monthlyNameSearch')?.value.trim().toLowerCase() || '';
-            const filtered = students.filter(s => (!classFilter || s.classId == classFilter) && (!nameSearch || s.name.toLowerCase().includes(nameSearch)));
+            const filtered = students.filter(s => (!classIdSet || classIdSet.has(Number(s.classId))) && (!nameSearch || s.name.toLowerCase().includes(nameSearch)));
             if (!filtered.length) { container.innerHTML = '<div style="padding:20px;text-align:center;color:var(--text-muted);">暂无学生</div>'; return; }
             container.innerHTML = filtered.map(s => {
                 const sel = selectedBatchIds.has(parseInt(s.id));
